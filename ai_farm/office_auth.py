@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 import secrets
 import threading
 import time
@@ -19,15 +20,75 @@ class OfficeAccess:
         self.pair_code = secrets.token_urlsafe(32)
         self.pair_deadline = time.monotonic() + 600
         self.credentials = {}
+        self._load_standing_credentials()
         from .collaboration_service import CollaborationService
         self.collaboration = CollaborationService(self)
         store._collaboration_service = self.collaboration
 
-    def _issue(self, principal):
+    def _standing_path(self):
+        return self.store.state_path.with_name("standing_credentials.json")
+
+    def _load_standing_credentials(self):
+        path = self._standing_path()
+        if not path.is_file():
+            return
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return
+        if not isinstance(raw, dict):
+            return
+        now_epoch = time.time()
+        now_mono = time.monotonic()
+        for token_hash, item in raw.items():
+            if not isinstance(item, dict):
+                continue
+            rem = float(item.get("expires_epoch") or 0) - now_epoch
+            if rem <= 0:
+                continue
+            self.credentials[token_hash] = {
+                "id": item["id"],
+                "role": item["role"],
+                "agent_id": item["agent_id"],
+                "identity": item["identity"],
+                "standing": True,
+                "task_ids": list(item.get("task_ids") or []),
+                "expires_epoch": float(item["expires_epoch"]),
+                "expires": now_mono + rem,
+            }
+
+    def _save_standing_credentials(self):
+        now_mono = time.monotonic()
+        now_epoch = time.time()
+        out = {}
+        for token_hash, p in self.credentials.items():
+            if not p.get("standing") or p["expires"] <= now_mono:
+                continue
+            exp_ep = p.get("expires_epoch") or (now_epoch + max(0.0, p["expires"] - now_mono))
+            out[token_hash] = {
+                "id": p["id"],
+                "role": p["role"],
+                "agent_id": p["agent_id"],
+                "identity": p["identity"],
+                "standing": True,
+                "task_ids": p.get("task_ids", []),
+                "expires_epoch": exp_ep,
+            }
+        path = self._standing_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def _issue(self, principal, ttl_seconds: int = 28800):
         token = secrets.token_urlsafe(32)
-        principal = {**principal, "id": secrets.token_hex(12), "expires": time.monotonic() + 28800}
-        self.credentials[hashlib.sha256(token.encode()).hexdigest()] = principal
-        return {"token": token, "credential_id": principal["id"], "role": principal["role"], "csrf": principal.get("csrf", "")}
+        now_mono = time.monotonic()
+        entry = {**principal, "id": secrets.token_hex(12), "expires": now_mono + ttl_seconds}
+        if principal.get("standing"):
+            entry["expires_epoch"] = time.time() + ttl_seconds
+        self.credentials[hashlib.sha256(token.encode()).hexdigest()] = entry
+        if principal.get("standing"):
+            self._save_standing_credentials()
+        return {"token": token, "credential_id": entry["id"], "role": entry["role"], "csrf": entry.get("csrf", ""),
+                "standing": bool(entry.get("standing"))}
 
     def pair_owner(self, code):
         with self.lock:
@@ -63,7 +124,17 @@ class OfficeAccess:
             self._revalidate(principal)
             agent = self.store._find_agent(payload.get("agent_id"))
             role = payload.get("role", "member")
-            tasks = payload.get("task_ids")
+            standing = bool(payload.get("standing"))
+            tasks = payload.get("task_ids") or []
+            if standing:
+                if role != "member" or agent.get("floor") != "manager":
+                    raise AccessDenied("仅 2 楼经理层成员可签发常驻经理凭据。")
+                if agent.get("access_kind") not in ("api", "cli", "desktop", "chief"):
+                    raise AccessDenied("网页员工不能取得 MCP 成员凭据。")
+                return self._issue({
+                    "role": role, "agent_id": agent["id"], "identity": self._identity(agent),
+                    "standing": True, "task_ids": [],
+                }, ttl_seconds=30 * 86400)
             if role not in ("member", "courier") or not isinstance(tasks, list) or not 1 <= len(tasks) <= 32:
                 raise ValueError("请选择成员类型及 1–32 张授权工单。")
             if not all(isinstance(t, str) for t in tasks):
@@ -102,11 +173,16 @@ class OfficeAccess:
             self._revalidate(principal)
             self.collaboration.revoke(credential_id)
             revoked_owner = False
+            revoked_standing = False
             for key, value in list(self.credentials.items()):
                 if value["id"] == credential_id:
                     if value.get("role") == "owner":
                         revoked_owner = True
+                    if value.get("standing"):
+                        revoked_standing = True
                     del self.credentials[key]
+            if revoked_standing:
+                self._save_standing_credentials()
             if revoked_owner:
                 self._stop_active_automations()
             with self.store._state_events:
@@ -120,6 +196,17 @@ class OfficeAccess:
                      "task_ids": p.get("task_ids", []), "current": p["id"] == principal["id"]}
                     for p in self.credentials.values() if p["expires"] > time.monotonic()]
 
+    @staticmethod
+    def _member_allows_task(principal: dict[str, Any], task: dict[str, Any]) -> bool:
+        agent_id = principal["agent_id"]
+        seat_ids = {s.get("id") for s in (task.get("roundtable_state") or {}).get("seats", {}).values() if isinstance(s, dict)}
+        is_rt_seat = task.get("mode") == "roundtable" and task.get("is_parent") and agent_id in seat_ids
+        if principal.get("standing"):
+            return agent_id in (task.get("assigned_to"), task.get("reviewer_id"), task.get("manager_id")) or is_rt_seat
+        return task["id"] in principal["task_ids"] and (
+            agent_id in (task.get("assigned_to"), task.get("reviewer_id")) or is_rt_seat
+        )
+
     def snapshot(self, principal):
         with self.store._lock:
             if principal["role"] == "owner":
@@ -132,10 +219,7 @@ class OfficeAccess:
                     "managed_connections": self.collaboration.managed_snapshot()})
             if principal["role"] == "courier":
                 raise AccessDenied("传令兵不能读取办公室快照。")
-            tasks = [t for t in self.store.state["tasks"] if t["id"] in principal["task_ids"]
-                     and (principal["agent_id"] in (t.get("assigned_to"), t.get("reviewer_id"))
-                          or (t.get("mode") == "roundtable" and t.get("is_parent")
-                              and principal["agent_id"] in {s.get("id") for s in (t.get("roundtable_state") or {}).get("seats", {}).values() if isinstance(s, dict)}))]
+            tasks = [t for t in self.store.state["tasks"] if self._member_allows_task(principal, t)]
             agent_keys = ("id", "name", "vendor", "floor", "access_kind", "quota_percent", "tokens_used", "session_count")
             task_keys = ("id", "title", "status", "task_kind", "mode", "requires_code_review", "assigned_to", "assigned_name", "reviewer_id", "review_status", "circuit_breaker", "goal")
             agent_ids = {a for t in tasks for a in (t.get("assigned_to"), t.get("reviewer_id"))}
@@ -188,15 +272,16 @@ class OfficeAccess:
             raise AccessDenied("成员消息不能中断或唤醒其他成员。")
         if name == "businbox":
             with self.store._lock:
-                current_tasks = {t["id"] for t in self.store.state["tasks"] if t["id"] in principal["task_ids"]
-                                 and agent_id in (t.get("assigned_to"), t.get("reviewer_id"))}
+                current_tasks = {t["id"] for t in self.store.state["tasks"] if self._member_allows_task(principal, t)}
                 return copy.deepcopy([m for m in self.store.state.get("bus_messages", [])
                                       if m.get("to_id") == agent_id and m.get("task_id") in current_tasks])
         task_id = payload.get("task_id")
-        if not task_id or task_id not in principal["task_ids"]:
+        if not task_id or (not principal.get("standing") and task_id not in principal["task_ids"]):
             raise AccessDenied("必须指定此连接获准访问的工单。")
         with self.store._lock:
             task = self.store._find_task(task_id)
+            if not self._member_allows_task(principal, task):
+                raise AccessDenied("必须指定此连接获准访问的工单。")
             if name in ("getroundtableprompt", "submitroundtableresult"):
                 if task.get("mode") != "roundtable" or not task.get("is_parent"):
                     raise AccessDenied("仅圆桌父单可执行该操作。")

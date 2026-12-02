@@ -224,7 +224,7 @@ async function openConnections() {
   const dialog = document.createElement("dialog");
   dialog.id = "officeConnections";
   dialog.className = "auth-dialog";
-  dialog.innerHTML = `<h2>任务范围连接</h2><p>凭据仅在本次服务运行中有效，不保存到本地存储。MCP 使用成员凭据，网页员工使用单工单传令兵凭据。</p><form id="connectionForm"><label for="connectionTask">授权工单</label><select id="connectionTask" required>${APP_STATE.tasks.filter(t => !t.is_parent).map(t => `<option value="${escapeHTML(t.id)}">${escapeHTML(t.title)}</option>`).join("")}</select><label for="connectionAgent">执行者 / 审查者</label><select id="connectionAgent" required>${APP_STATE.agents.map(a => `<option value="${escapeHTML(a.id)}">${escapeHTML(a.name)}</option>`).join("")}</select><button class="btn btn-primary" type="submit">生成任务凭据</button></form><p id="connectionError" role="alert"></p><textarea id="connectionSecret" readonly aria-label="本次生成的凭据" placeholder="凭据只显示在此处；关闭后清空"></textarea><p>MCP：在启动中继的进程环境设置 AI_FARM_MEMBER_TOKEN。传令兵：在对应网页点击“绑定工单”粘贴此凭据。不要放进 URL 或公开配置。</p><div id="connectionList"></div><button id="connectionClose" class="btn">关闭并清空</button>`;
+  dialog.innerHTML = `<h2>任务范围连接</h2><p>普通凭据仅在本次服务运行中有效；2 楼经理可勾选「常驻经理凭据」以持久化 30 天（仅哈希落盘、重启不失效）。</p><form id="connectionForm"><label for="connectionTask">授权工单</label><select id="connectionTask" required>${APP_STATE.tasks.filter(t => !t.is_parent).map(t => `<option value="${escapeHTML(t.id)}">${escapeHTML(t.title)}</option>`).join("")}</select><label for="connectionAgent">执行者 / 审查者</label><select id="connectionAgent" required>${APP_STATE.agents.map(a => `<option value="${escapeHTML(a.id)}">${escapeHTML(a.name)}</option>`).join("")}</select><label class="roundtable-check" style="margin:4px 0;"><input type="checkbox" id="connectionStanding" /><span>签发「常驻经理凭据」（30 天有效 · 重启不失效，自动覆盖其名下/审查任务）</span></label><button class="btn btn-primary" type="submit">生成任务凭据</button></form><p id="connectionError" role="alert"></p><textarea id="connectionSecret" readonly aria-label="本次生成的凭据" placeholder="凭据只显示在此处；关闭后清空"></textarea><p>MCP：在启动中继的进程环境设置 AI_FARM_MEMBER_TOKEN，或在远程连接卡填入 Authorization: Bearer 凭据。</p><div id="connectionList"></div><button id="connectionClose" class="btn">关闭并清空</button>`;
   document.body.appendChild(dialog);
   const api = async (path, body) => {
     const response = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json", "X-Farm-CSRF": officeCsrf }, body: JSON.stringify(body) } : { cache: "no-store" });
@@ -239,7 +239,8 @@ async function openConnections() {
     list.replaceChildren();
     for (const connection of data.connections.filter(c => c.role !== "owner")) {
       const row = document.createElement("p");
-      row.textContent = `${connection.agent_id} · ${connection.task_ids.join(", ")} `;
+      const scopeText = connection.task_ids.length ? connection.task_ids.join(", ") : "常驻经理（名下/审查任务）";
+      row.textContent = `${connection.agent_id} · ${scopeText} `;
       const button = document.createElement("button");
       button.className = "btn";
       button.textContent = "撤销";
@@ -252,10 +253,18 @@ async function openConnections() {
     const button = event.target.querySelector("button"); button.disabled = true;
     try {
       const agent = APP_STATE.agents.find(a => a.id === document.getElementById("connectionAgent").value);
-      const result = await api("/api/connections", { agent_id: agent.id, task_ids: [document.getElementById("connectionTask").value], role: ["web", "subscription"].includes(agent.access_kind) ? "courier" : "member" });
+      const standing = Boolean(document.getElementById("connectionStanding")?.checked);
+      const result = await api("/api/connections", {
+        agent_id: agent.id,
+        task_ids: standing ? [] : [document.getElementById("connectionTask").value],
+        role: ["web", "subscription"].includes(agent.access_kind) ? "courier" : "member",
+        standing,
+      });
       if (!dialog.isConnected) return;
       dialog.querySelector("#connectionSecret").value = result.token;
-      dialog.querySelector("#connectionError").textContent = "已生成；仅授予所选工单，不授权模型执行。";
+      dialog.querySelector("#connectionError").textContent = standing
+        ? "已生成常驻经理凭据（30 天有效，重启服务不失效）。"
+        : "已生成；仅授予所选工单，不授权模型执行。";
       await refresh();
     } catch (error) { if (dialog.isConnected) dialog.querySelector("#connectionError").textContent = error.message; }
     finally { button.disabled = false; }

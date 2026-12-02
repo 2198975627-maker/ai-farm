@@ -311,6 +311,36 @@ class MCPAuthTests(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
 
+    def test_standing_manager_credential_persists_across_restarts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "office.json"
+            srv1 = create_server("127.0.0.1", 0, state_path)
+            try:
+                owner = srv1.access.authenticate(srv1.access.pair_owner(srv1.access.pair_code)["token"])
+                mgr = srv1.access.store.createagent({
+                    "name": "Cue Manager", "vendor": "Cue", "model": "Cue",
+                    "access_kind": "desktop", "floor": "manager",
+                })
+                issued = srv1.access.issue_member(owner, {"agent_id": mgr["id"], "standing": True})
+                token = issued["token"]
+            finally:
+                srv1.server_close()
+
+            # Simulate server restart: new OfficeAccess reloads hashed standing credentials.
+            srv2 = create_server("127.0.0.1", 0, state_path)
+            try:
+                principal = srv2.access.authenticate(token)
+                self.assertEqual(principal["agent_id"], mgr["id"])
+                self.assertTrue(principal.get("standing"))
+                new_task = srv2.access.store.createtask({
+                    "title": "future review", "goal": "review",
+                    "requires_code_review": True, "reviewer_id": mgr["id"],
+                })
+                snap = srv2.access.snapshot(principal)
+                self.assertEqual([t["id"] for t in snap["tasks"]["tasks"]], [new_task["id"]])
+            finally:
+                srv2.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()
