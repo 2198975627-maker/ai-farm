@@ -27,8 +27,14 @@ class OfficeHTTPHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args: Any) -> None:
         pass
 
+    def _mcp_token(self) -> str:
+        auth = (self.headers.get("Authorization") or self.headers.get("X-API-Key") or "").strip()
+        if not auth:
+            return ""
+        return auth[7:].strip() if auth.lower().startswith("bearer ") else auth
+
     def _has_bearer_auth(self) -> bool:
-        return self.headers.get("Authorization", "").lower().startswith("bearer ")
+        return bool(self._mcp_token()) if urlparse(self.path).path == "/mcp" else self.headers.get("Authorization", "").lower().startswith("bearer ")
 
     def _origin(self):
         port = self.server.server_address[1]
@@ -60,7 +66,16 @@ class OfficeHTTPHandler(BaseHTTPRequestHandler):
         return f"farm_session={session['token']}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800"
 
     def _principal(self, mutate=False):
+        path = urlparse(self.path).path
         authorization = self.headers.get("Authorization", "")
+        if path == "/mcp":
+            token = self._mcp_token()
+            if not token:
+                raise AccessDenied("Invalid authorization")
+            principal = self.access.authenticate(token)
+            if principal["role"] == "owner":
+                raise AccessDenied("主人只使用本机浏览器会话，不能向成员分发主人凭据。")
+            return principal
         if authorization:
             if not authorization.lower().startswith("bearer "):
                 raise AccessDenied("Invalid authorization")
@@ -177,6 +192,7 @@ class OfficeHTTPHandler(BaseHTTPRequestHandler):
                 self.wfile.write(data)
                 return
             if path == "/mcp":
+                print(f"[MCP] GET {path} accept={self.headers.get('Accept','')} has_tok={bool(self._mcp_token())}", flush=True)
                 principal = self._principal()
                 if not self._has_bearer_auth():
                     raise AccessDenied("MCP HTTP 端点必须提供成员 Bearer 凭据。")
@@ -270,6 +286,7 @@ class OfficeHTTPHandler(BaseHTTPRequestHandler):
             if not isinstance(request, dict) and not (path == "/mcp" and isinstance(request, list)):
                 raise ValueError("Expected a JSON object")
             if path == "/mcp":
+                print(f"[MCP] POST {path} has_tok={bool(self._mcp_token())} ct={self.headers.get_content_type()}", flush=True)
                 if not self._has_bearer_auth():
                     raise AccessDenied("MCP HTTP 端点必须提供成员 Bearer 凭据。")
                 relay = FarmMCPRelay(_PrincipalMCPBackend(self.access, principal))
