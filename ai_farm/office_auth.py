@@ -43,9 +43,14 @@ class OfficeAccess:
         for token_hash, item in raw.items():
             if not isinstance(item, dict):
                 continue
-            rem = float(item.get("expires_epoch") or 0) - now_epoch
-            if rem <= 0:
-                continue
+            exp_ep = item.get("expires_epoch")
+            if exp_ep is None:
+                expires_mono = float("inf")
+            else:
+                rem = float(exp_ep) - now_epoch
+                if rem <= 0:
+                    continue
+                expires_mono = now_mono + rem
             self.credentials[token_hash] = {
                 "id": item["id"],
                 "role": item["role"],
@@ -53,8 +58,8 @@ class OfficeAccess:
                 "identity": item["identity"],
                 "standing": True,
                 "task_ids": list(item.get("task_ids") or []),
-                "expires_epoch": float(item["expires_epoch"]),
-                "expires": now_mono + rem,
+                "expires_epoch": exp_ep,
+                "expires": expires_mono,
             }
 
     def _save_standing_credentials(self):
@@ -64,7 +69,9 @@ class OfficeAccess:
         for token_hash, p in self.credentials.items():
             if not p.get("standing") or p["expires"] <= now_mono:
                 continue
-            exp_ep = p.get("expires_epoch") or (now_epoch + max(0.0, p["expires"] - now_mono))
+            exp_ep = p.get("expires_epoch")
+            if exp_ep is None and p["expires"] != float("inf"):
+                exp_ep = now_epoch + max(0.0, p["expires"] - now_mono)
             out[token_hash] = {
                 "id": p["id"],
                 "role": p["role"],
@@ -78,12 +85,13 @@ class OfficeAccess:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    def _issue(self, principal, ttl_seconds: int = 28800):
+    def _issue(self, principal, ttl_seconds: int | None = 28800):
         token = secrets.token_urlsafe(32)
         now_mono = time.monotonic()
-        entry = {**principal, "id": secrets.token_hex(12), "expires": now_mono + ttl_seconds}
+        expires_mono = float("inf") if ttl_seconds is None else now_mono + ttl_seconds
+        entry = {**principal, "id": secrets.token_hex(12), "expires": expires_mono}
         if principal.get("standing"):
-            entry["expires_epoch"] = time.time() + ttl_seconds
+            entry["expires_epoch"] = None if ttl_seconds is None else time.time() + ttl_seconds
         self.credentials[hashlib.sha256(token.encode()).hexdigest()] = entry
         if principal.get("standing"):
             self._save_standing_credentials()
@@ -134,7 +142,7 @@ class OfficeAccess:
                 return self._issue({
                     "role": role, "agent_id": agent["id"], "identity": self._identity(agent),
                     "standing": True, "task_ids": [],
-                }, ttl_seconds=30 * 86400)
+                }, ttl_seconds=None)
             if role not in ("member", "courier") or not isinstance(tasks, list) or not 1 <= len(tasks) <= 32:
                 raise ValueError("请选择成员类型及 1–32 张授权工单。")
             if not all(isinstance(t, str) for t in tasks):
