@@ -27,12 +27,15 @@ class OfficeHTTPHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args: Any) -> None:
         pass
 
+    def _has_bearer_auth(self) -> bool:
+        return self.headers.get("Authorization", "").lower().startswith("bearer ")
+
     def _origin(self):
         port = self.server.server_address[1]
         hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
         host = self.headers.get("Host", "")
         path = urlparse(self.path).path
-        mcp_bearer = path == "/mcp" and self.headers.get("Authorization", "").startswith("Bearer ")
+        mcp_bearer = path == "/mcp" and self._has_bearer_auth()
         if host not in hosts and not mcp_bearer:
             raise AccessDenied("Forbidden Host")
         origin = self.headers.get("Origin")
@@ -40,7 +43,7 @@ class OfficeHTTPHandler(BaseHTTPRequestHandler):
         if origin and origin not in allowed:
             parsed = urlparse(origin)
             extension = parsed.scheme in ("chrome-extension", "moz-extension") and parsed.netloc and not parsed.path
-            if not (extension and self.headers.get("Authorization", "").startswith("Bearer ")):
+            if not (extension and self._has_bearer_auth()):
                 raise AccessDenied("Forbidden Origin")
         return origin
 
@@ -59,9 +62,9 @@ class OfficeHTTPHandler(BaseHTTPRequestHandler):
     def _principal(self, mutate=False):
         authorization = self.headers.get("Authorization", "")
         if authorization:
-            if not authorization.startswith("Bearer "):
+            if not authorization.lower().startswith("bearer "):
                 raise AccessDenied("Invalid authorization")
-            principal = self.access.authenticate(authorization[7:])
+            principal = self.access.authenticate(authorization[7:].strip())
             if principal["role"] == "owner":
                 raise AccessDenied("主人只使用本机浏览器会话，不能向成员分发主人凭据。")
             return principal
@@ -173,6 +176,30 @@ class OfficeHTTPHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(data)
                 return
+            if path == "/mcp":
+                principal = self._principal()
+                if not self._has_bearer_auth():
+                    raise AccessDenied("MCP HTTP 端点必须提供成员 Bearer 凭据。")
+                accept = self.headers.get("Accept", "")
+                if "text/event-stream" in accept:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.end_headers()
+                    self.connection.settimeout(15)
+                    self.wfile.write(b"event: endpoint\ndata: /mcp\n\n")
+                    self.wfile.flush()
+                    while not self.server.events_closed:
+                        with self.access.lock:
+                            self.access._revalidate(principal)
+                        with self.store._state_events:
+                            self.store._state_events.wait(20)
+                        self.wfile.write(b": keepalive\n\n")
+                        self.wfile.flush()
+                    return
+                self._json(200, {"ok": True, "protocol": "mcp", "endpoint": "/mcp"})
+                return
             if path.startswith("/api/"):
                 principal = self._principal()
                 if path == "/api/session":
@@ -240,18 +267,33 @@ class OfficeHTTPHandler(BaseHTTPRequestHandler):
             principal = None if path in ("/api/pair", "/api/auto-pair") else self._principal(mutate=True)
             self.connection.settimeout(15)
             request = json.loads(self.rfile.read(length).decode("utf-8"))
-            if not isinstance(request, dict):
+            if not isinstance(request, dict) and not (path == "/mcp" and isinstance(request, list)):
                 raise ValueError("Expected a JSON object")
             if path == "/mcp":
-                if not self.headers.get("Authorization", "").startswith("Bearer "):
+                if not self._has_bearer_auth():
                     raise AccessDenied("MCP HTTP 端点必须提供成员 Bearer 凭据。")
-                resp = FarmMCPRelay(_PrincipalMCPBackend(self.access, principal)).handle_request(request)
+                relay = FarmMCPRelay(_PrincipalMCPBackend(self.access, principal))
+                session_id = self.headers.get("Mcp-Session-Id") or secrets.token_hex(16)
+                if isinstance(request, list):
+                    responses = [r for r in (relay.handle_request(item) for item in request) if r is not None]
+                    resp = responses if responses else None
+                else:
+                    resp = relay.handle_request(request)
                 if resp is None:
                     self.send_response(202)
+                    self.send_header("Mcp-Session-Id", session_id)
                     self.send_header("Content-Length", "0")
                     self.end_headers()
                 else:
-                    self._json(200, resp)
+                    raw = json.dumps(resp, ensure_ascii=False).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Mcp-Session-Id", session_id)
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.end_headers()
+                    self.wfile.write(raw)
             elif path == "/api/auto-pair":
                 if not self._can_auto_pair():
                     raise AccessDenied("自动配对仅限本机回环访问。")
@@ -288,6 +330,20 @@ class OfficeHTTPHandler(BaseHTTPRequestHandler):
             self._json(400, {"ok": False, "error": str(error)})
         except Exception:
             self._json(500, {"ok": False, "error": "操作未确认完成，请核查任务状态；不要盲目重试。"})
+
+    def do_DELETE(self):
+        try:
+            self._origin()
+            path = urlparse(self.path).path
+            if path != "/mcp":
+                self._json(405, {"ok": False, "error": "Method not allowed"})
+                return
+            self._principal(mutate=True)
+            if not self._has_bearer_auth():
+                raise AccessDenied("MCP HTTP 端点必须提供成员 Bearer 凭据。")
+            self._json(200, {"ok": True})
+        except AccessDenied as error:
+            self._json(401 if str(error).startswith("请先") else 403, {"ok": False, "error": str(error)})
 
 
 class _PrincipalMCPBackend:

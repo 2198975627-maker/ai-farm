@@ -279,6 +279,18 @@ class MCPAuthTests(unittest.TestCase):
                     data = json.loads(r_ok.read().decode("utf-8"))
                     self.assertEqual(r_ok.status, 200)
                     self.assertEqual(data["result"]["serverInfo"]["name"], "ai-farm-mcp-relay")
+                    self.assertTrue(r_ok.getheader("Mcp-Session-Id"))
+
+                    # GET /mcp with Bearer returns endpoint info; DELETE /mcp succeeds.
+                    conn.request("GET", "/mcp", headers={"Host": "demo.trycloudflare.com", "Authorization": f"bearer {member['token']}"})
+                    r_get = conn.getresponse()
+                    r_get.read()
+                    self.assertEqual(r_get.status, 200)
+
+                    conn.request("DELETE", "/mcp", headers={"Host": "demo.trycloudflare.com", "Authorization": f"Bearer {member['token']}"})
+                    r_del = conn.getresponse()
+                    r_del.read()
+                    self.assertEqual(r_del.status, 200)
 
                     # Tunnel Host without Bearer on /mcp is rejected.
                     conn.request("POST", "/mcp", body=json.dumps({"jsonrpc": "2.0", "id": 2, "method": "initialize"}),
