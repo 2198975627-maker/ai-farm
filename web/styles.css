@@ -9,26 +9,26 @@
 
 :root {
   color-scheme: dark;
-  --bg-app: #07080a;
-  --bg-panel: #0b0d11;
-  --bg-card: #101319;
-  --bg-card-elevated: #151922;
-  --bg-hover: #1a1f2a;
-  --bg-inset: #0d1016;
-  --bg-overlay: #12151d;
-  --scrim: rgba(3, 4, 6, .72);
+  --bg-app: #050608;
+  --bg-panel: #0b0d12;
+  --bg-card: #111319;
+  --bg-card-elevated: #171a22;
+  --bg-hover: rgba(255, 255, 255, .08);
+  --bg-inset: rgba(255, 255, 255, .045);
+  --bg-overlay: #14161e;
+  --scrim: rgba(2, 3, 5, .74);
   --border: rgba(255, 255, 255, .10);
-  --border-strong: rgba(255, 255, 255, .20);
+  --border-strong: rgba(255, 255, 255, .18);
   --border-soft: rgba(255, 255, 255, .06);
-  --text-main: #f5f2eb;
-  --text-secondary: #b4b8c2;
-  --text-muted: #818796;
-  --accent: #e8c58a;
-  --accent-hover: #f2d5a3;
-  --accent-press: #d4ae6f;
-  --accent-soft: rgba(232, 197, 138, .14);
-  --accent-border: rgba(232, 197, 138, .42);
-  --on-accent: #090a0d;
+  --text-main: #f5f5f7;
+  --text-secondary: #a1a6b3;
+  --text-muted: #6e7380;
+  --accent: #f5f5f7;
+  --accent-hover: #ffffff;
+  --accent-press: #dcdce2;
+  --accent-soft: rgba(255, 255, 255, .12);
+  --accent-border: rgba(255, 255, 255, .28);
+  --on-accent: #050608;
   --info: #78b7b0;
   --info-soft: rgba(120, 183, 176, .14);
   --info-border: rgba(120, 183, 176, .34);
@@ -701,3 +701,356 @@ body.roundtable-active .new-task-trigger:hover {
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .14); border-radius: 999px; }
 ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, .26); }
+
+/* ================================================================
+ * Apple Liquid Glass + Pure Obsidian Redesign (Axiom-inspired)
+ * Follows apple-design HIG: Liquid Glass on floating controls only,
+ * standard opaque materials on content layer, monochrome restraint.
+ * ================================================================ */
+body {
+  background: #050608;
+  position: relative;
+}
+
+.ambient-canvas {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 68% 34% at 54% 38%, rgba(124, 152, 204, .09) 0%, transparent 70%),
+    radial-gradient(ellipse 62% 30% at 62% 72%, rgba(212, 168, 108, .085) 0%, transparent 72%),
+    radial-gradient(ellipse 46% 24% at 24% 58%, rgba(180, 195, 224, .05) 0%, transparent 70%);
+}
+
+.app-main {
+  position: relative;
+  z-index: 1;
+}
+
+/* Floating 3-zone Liquid Glass Topbar */
+.topbar {
+  position: relative;
+  height: 66px;
+  min-height: 66px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 20px 0;
+  background: transparent;
+  border-bottom: 0;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.topbar-center {
+  flex-shrink: 0;
+}
+
+@media (min-width: 1220px) {
+  .topbar-center {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.brand-compact .brand-mark {
+  background: rgba(255, 255, 255, .07);
+  border: 1px solid rgba(255, 255, 255, .14);
+  color: #f5f5f7;
+  border-radius: 9px;
+}
+
+.conn-pill {
+  background: rgba(255, 255, 255, .05);
+  border: 1px solid rgba(255, 255, 255, .08);
+  color: var(--text-secondary);
+}
+
+/* Signature Centered Floating Glass Navigation Pill */
+.mode-toggle.glass-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px;
+  border-radius: 999px;
+  background: rgba(24, 26, 32, .62);
+  backdrop-filter: blur(26px) saturate(1.4);
+  -webkit-backdrop-filter: blur(26px) saturate(1.4);
+  border: 1px solid rgba(255, 255, 255, .14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .14),
+    0 10px 30px rgba(0, 0, 0, .48);
+}
+
+.mode-toggle.glass-pill .mode-toggle-btn {
+  padding: 6px 16px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  transition: background 150ms ease-out, color 150ms ease-out, box-shadow 150ms ease-out;
+}
+
+.mode-toggle.glass-pill .mode-toggle-btn:hover {
+  color: #ffffff;
+}
+
+.mode-toggle.glass-pill .mode-toggle-btn.active {
+  background: rgba(255, 255, 255, .15);
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18);
+}
+
+/* Floating Pill Buttons in Topbar */
+.topbar-actions .btn,
+.topbar-actions .dropdown-trigger {
+  border-radius: 999px;
+  min-height: 34px;
+  padding: 5px 12px;
+  font-size: 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.topbar-actions .btn-ghost {
+  background: rgba(24, 26, 32, .56);
+  backdrop-filter: blur(20px) saturate(1.3);
+  -webkit-backdrop-filter: blur(20px) saturate(1.3);
+  border: 1px solid rgba(255, 255, 255, .12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .09);
+  color: var(--text-main);
+}
+
+.topbar-actions .btn-ghost:hover {
+  background: rgba(38, 41, 50, .74);
+  border-color: rgba(255, 255, 255, .22);
+}
+
+.topbar-actions .approval-badge-btn {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+}
+
+.topbar-actions .new-task-trigger {
+  background: #f5f5f7;
+  color: #050608;
+  border-color: rgba(255, 255, 255, .9);
+  font-weight: 600;
+  box-shadow: 0 6px 20px rgba(255, 255, 255, .12);
+}
+
+.topbar-actions .new-task-trigger:hover {
+  background: #ffffff;
+}
+
+/* 3-Column Floating Spatial Layout */
+.three-col-layout {
+  grid-template-columns: minmax(252px, 22.5%) minmax(0, 1fr) minmax(310px, 30%);
+  gap: 16px;
+  padding: 12px 18px 16px;
+}
+
+/* Floating Liquid Glass Left Roster Panel */
+.left-rail.roster-rail {
+  border-right: 0;
+  border-radius: 22px;
+  padding: 16px 14px 20px;
+  background: rgba(18, 20, 26, .70);
+  backdrop-filter: blur(26px) saturate(1.35);
+  -webkit-backdrop-filter: blur(26px) saturate(1.35);
+  border: 1px solid rgba(255, 255, 255, .12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .11),
+    0 18px 46px rgba(0, 0, 0, .50);
+}
+
+.roster-rail-head .btn-xs {
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .05);
+  border: 1px solid rgba(255, 255, 255, .10);
+}
+
+.roster-rail-head .btn-xs:hover {
+  background: rgba(255, 255, 255, .11);
+  border-color: rgba(255, 255, 255, .20);
+}
+
+.search-input {
+  border-radius: 999px;
+  padding: 8px 14px;
+  background: rgba(255, 255, 255, .045);
+  border: 1px solid rgba(255, 255, 255, .10);
+}
+
+.agent-list {
+  display: flex !important;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.agent-card {
+  border-radius: 13px;
+  background: rgba(255, 255, 255, .035);
+  border: 1px solid rgba(255, 255, 255, .08);
+  padding: 8px 11px;
+}
+
+.agent-card:hover,
+.agent-card.selected {
+  background: rgba(255, 255, 255, .08);
+  border-color: rgba(255, 255, 255, .22);
+}
+
+/* Open Pure-Obsidian Center Stage */
+.center-stage {
+  background: transparent;
+  border-right: 0;
+  padding: 4px 6px 0;
+}
+
+.task-board-compact {
+  border-bottom: 1px solid rgba(255, 255, 255, .07);
+}
+
+.task-board-compact .task-pill {
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .045);
+  border: 1px solid rgba(255, 255, 255, .09);
+}
+
+.task-board-compact .task-pill.active {
+  background: rgba(255, 255, 255, .14);
+  border-color: rgba(255, 255, 255, .26);
+}
+
+/* Content-Layer Messages (Opaque Dark Surfaces, per HIG) */
+.msg-card,
+.group-msg {
+  border-radius: 16px;
+  background: rgba(16, 18, 24, .88);
+  border: 1px solid rgba(255, 255, 255, .08);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .28);
+}
+
+/* Signature Axiom Floating Liquid Glass Pill Composer */
+.chat-composer {
+  margin-top: 14px;
+  padding: 12px 16px 10px;
+  border-radius: 26px;
+  background: rgba(22, 24, 30, .76);
+  backdrop-filter: blur(28px) saturate(1.45);
+  -webkit-backdrop-filter: blur(28px) saturate(1.45);
+  border: 1px solid rgba(255, 255, 255, .16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .14),
+    0 16px 42px rgba(0, 0, 0, .56);
+}
+
+.composer-row .btn-primary {
+  border-radius: 50%;
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  background: rgba(255, 255, 255, .14);
+  color: #f5f5f7;
+  border: 1px solid rgba(255, 255, 255, .20);
+}
+
+.composer-row .btn-primary:hover {
+  background: #f5f5f7;
+  color: #050608;
+  border-color: #f5f5f7;
+}
+
+/* Floating Liquid Glass Right Inspector Panel */
+.right-rail-docked {
+  border-radius: 22px;
+  background: rgba(18, 20, 26, .72);
+  backdrop-filter: blur(26px) saturate(1.35);
+  -webkit-backdrop-filter: blur(26px) saturate(1.35);
+  border: 1px solid rgba(255, 255, 255, .11);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .10),
+    0 18px 46px rgba(0, 0, 0, .50);
+  overflow: hidden;
+}
+
+.right-panel .btn-primary {
+  border-radius: 999px;
+}
+
+.right-panel .btn-ghost {
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .05);
+  border-color: rgba(255, 255, 255, .11);
+}
+
+/* Roundtable Mode overrides harmonized with Liquid Glass */
+body.roundtable-active .topbar {
+  box-shadow: none;
+  border-bottom-color: transparent;
+}
+
+body.roundtable-active .mode-toggle.glass-pill {
+  border-color: rgba(235, 75, 92, .38);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 140, 152, .22),
+    0 10px 30px rgba(140, 14, 28, .32);
+}
+
+body.roundtable-active .topbar-actions .new-task-trigger {
+  background: linear-gradient(135deg, #c92a3b, #941927);
+  color: #fff7f7;
+  border-color: rgba(245, 118, 130, .55);
+  box-shadow: 0 6px 22px rgba(196, 36, 54, .36);
+}
+
+/* HIG Accessibility Fallbacks: Reduce Transparency & Increase Contrast */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .mode-toggle.glass-pill,
+  .topbar-actions .btn-ghost,
+  .left-rail.roster-rail,
+  .chat-composer,
+  .right-rail-docked {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: #12141a;
+    border-color: rgba(255, 255, 255, .28);
+  }
+}
+
+@media (max-width: 960px) {
+  .topbar {
+    grid-template-columns: auto 1fr;
+    height: auto;
+    padding: 10px 14px;
+  }
+  .topbar-center {
+    grid-column: 1 / -1;
+    order: 3;
+    justify-self: center;
+  }
+  .three-col-layout {
+    padding: 8px 10px 14px;
+    gap: 10px;
+  }
+}

@@ -16,6 +16,7 @@
   </script>
 </head>
 <body>
+  <div class="ambient-canvas" aria-hidden="true"></div>
   <a class="skip-link" href="#workspaceView">跳到主工作区</a>
   <div class="app-main">
   <header class="topbar">
@@ -25,9 +26,12 @@
         <span class="brand-name">AI Farm</span>
       </a>
       <span id="connModeBadge" class="conn-pill" role="status">正在连接…</span>
-      <div class="mode-toggle" role="group" aria-label="新建任务默认模式">
-        <button type="button" class="mode-toggle-btn active" id="topModeStandard" aria-pressed="true" onclick="setDraftMode('standard')">普通模式</button>
-        <button type="button" class="mode-toggle-btn" id="topModeRoundtable" aria-pressed="false" onclick="setDraftMode('roundtable')">圆桌模式</button>
+    </div>
+    <div class="topbar-center">
+      <div class="mode-toggle glass-pill" role="group" aria-label="工作台模式与视图">
+        <button type="button" class="mode-toggle-btn active" id="topModeStandard" aria-pressed="true" onclick="switchMainView('workspace'); setDraftMode('standard')">普通模式</button>
+        <button type="button" class="mode-toggle-btn" id="topModeRoundtable" aria-pressed="false" onclick="switchMainView('workspace'); setDraftMode('roundtable')">圆桌模式</button>
+        <button type="button" class="mode-toggle-btn" id="topTabSkills" onclick="switchMainView('skills')">技能库</button>
       </div>
     </div>
     <div class="topbar-actions">
