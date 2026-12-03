@@ -107,6 +107,40 @@ class WorkbenchControlsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.replaceagent({"task_id": parent["id"], "from_id": "D", "to_id": "A", "confirm_manager": True})
 
+    def test_sync_github_requires_approval_and_pushes_to_remote(self):
+        import subprocess
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            remote = root / "remote.git"
+            work = root / "work"
+            work.mkdir()
+            subprocess.run(["git", "init", "--bare", str(remote)], check=True, capture_output=True)
+            subprocess.run(["git", "init", str(work)], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(work), "config", "user.email", "test@example.com"], check=True)
+            subprocess.run(["git", "-C", str(work), "config", "user.name", "Tester"], check=True)
+            subprocess.run(["git", "-C", str(work), "remote", "add", "origin", str(remote)], check=True)
+            (work / "deliverable.txt").write_text("hello muse\n", encoding="utf-8")
+
+            # Without approval, executecriticalop queues approval instead of pushing.
+            queued = self.store.executecriticalop({"op_type": "sync_github", "target": "origin", "workspace_dir": str(work), "dry_run": False})
+            self.assertFalse(queued["executed"])
+            self.assertTrue(queued["requires_approval"])
+
+            apr_id = queued["approval"]["id"]
+            self.store.resolveapproval({"approval_id": apr_id, "decision": "allow_once"})
+            res = self.store.executecriticalop({"op_type": "sync_github", "target": "origin", "approval_id": apr_id, "workspace_dir": str(work), "dry_run": False})
+            self.assertTrue(res["executed"])
+            self.assertTrue(res["real_executed"])
+
+            # Sensitive .env file is blocked before git add/push.
+            (work / ".env").write_text("SECRET=123\n", encoding="utf-8")
+            req2 = self.store.requestapproval({"op_type": "sync_github", "target": "origin", "workspace_dir": str(work)})
+            self.store.resolveapproval({"approval_id": req2["id"], "decision": "allow_once"})
+            blocked = self.store.executecriticalop({"op_type": "sync_github", "target": "origin", "approval_id": req2["id"], "workspace_dir": str(work), "dry_run": False})
+            self.assertFalse(blocked["executed"])
+            self.assertIn("敏感文件", blocked["error"])
+
 
 if __name__ == "__main__":
     unittest.main()

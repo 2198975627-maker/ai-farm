@@ -1401,6 +1401,7 @@ function renderSelectedTaskThread() {
     merge: { label: '请求合并授权', icon: 'lock', code: call('handleRequestCriticalApproval', task.id, 'merge') },
     deleteCode: { label: '请求删代码授权', icon: 'lock', code: call('handleRequestCriticalApproval', task.id, 'delete_code') },
     deploy: { label: '请求部署授权', icon: 'lock', code: call('handleRequestCriticalApproval', task.id, 'deploy') },
+    syncGithub: { label: '一键同步产出到 GitHub', icon: 'external', code: call('handleSyncToGithub', task.id) },
     reassign: { label: '转交任务', icon: 'corner', code: call('handleReassignTask', task.id) },
   };
   actions.claim.code += `.then(() => {
@@ -1535,8 +1536,12 @@ function renderSelectedTaskThread() {
           <label for="customWorkspaceInput">目标工作文件夹（选填）</label>
           <input type="text" id="customWorkspaceInput" class="obsidian-input" placeholder="留空使用本仓库" value="${escapeHTML(APP_STATE.customWorkspaceDir || '')}" oninput="APP_STATE.customWorkspaceDir = this.value.trim()" />
         </div>
-        <p class="detail-meta">用于 CLI、diff 审查与 .md 工单导出。抓取 diff 只读取本地改动摘要，不调用模型。</p>
-        <div class="detail-actions">${actionButton('diff')}</div>
+        <div class="form-group">
+          <label for="githubRepoTargetInput">GitHub 同步目标（默认 origin，或填私人库远程/地址）</label>
+          <input type="text" id="githubRepoTargetInput" class="obsidian-input" placeholder="origin 或 https://github.com/你的/私人库.git" value="${escapeHTML(APP_STATE.githubSyncTarget || 'origin')}" oninput="APP_STATE.githubSyncTarget = this.value.trim()" />
+        </div>
+        <p class="detail-meta">抓取 diff 只读本地改动；点击「一键同步产出到 GitHub」会先弹出单次授权确认，确认后自动 commit 并 push。</p>
+        <div class="detail-actions">${actionButton('diff')}${actionButton('syncGithub', true)}</div>
       </div>
     </details>
 
@@ -2061,8 +2066,48 @@ async function handleToggleAutoExecute() {
 }
 
 async function handleResolveApproval(approvalId, decision) {
+  const item = (APP_STATE.pendingApprovals || []).find(a => a.id === approvalId);
   await callOfficeAction("resolveapproval", { approval_id: approvalId, decision });
+  if (decision === "allow_once" && item && item.op_type === "sync_github") {
+    showToast("⏳ 授权已确认，正在提交并推送到 GitHub…");
+    const execRes = await callOfficeAction("executecriticalop", {
+      op_type: "sync_github",
+      target: item.target || "origin",
+      task_id: item.task_id || "",
+      approval_id: approvalId,
+      workspace_dir: item.workspace_dir || APP_STATE.customWorkspaceDir || "",
+      dry_run: false,
+    });
+    if (execRes && execRes.real_executed) {
+      showToast("🚀 已提交并推送至 GitHub！Muse 现在可直接拉取查看。");
+    } else {
+      showToast(`⚠️ 同步未完成：${execRes?.error || execRes?.detail || "请查看群消息"}`, true);
+    }
+    return;
+  }
   showToast(decision === "deny" ? "🚫 已拒绝该操作" : "✅ 已批准该授权请求");
+}
+
+async function handleSyncToGithub(taskId) {
+  const wsInput = document.getElementById("customWorkspaceInput");
+  const targetInput = document.getElementById("githubRepoTargetInput");
+  const workspace_dir = wsInput ? wsInput.value.trim() : (APP_STATE.customWorkspaceDir || "");
+  const target = (targetInput ? targetInput.value.trim() : (APP_STATE.githubSyncTarget || "origin")) || "origin";
+  APP_STATE.customWorkspaceDir = workspace_dir;
+  APP_STATE.githubSyncTarget = target;
+  await callOfficeAction("requestapproval", {
+    op_type: "sync_github",
+    target,
+    task_id: taskId,
+    workspace_dir,
+    requested_by: "chief",
+    title: `同步产出到 GitHub（${target}）`,
+  });
+  const drawer = document.getElementById("approvalDrawer");
+  if (drawer && !drawer.classList.contains("open")) {
+    toggleApprovalDrawer();
+  }
+  showToast("🛡️ 已打开授权抽屉：点击「允许一次」即可自动提交并推送到 GitHub！");
 }
 
 async function handleRequestCriticalApproval(taskId, opType) {

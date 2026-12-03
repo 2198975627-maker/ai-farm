@@ -112,7 +112,7 @@ def _default_agents() -> list[dict[str, Any]]:
 
 
 CODE_REVIEW_SKILL_SLUGS = {"cheap-code-jobs", "code-review-checklist", "test-cases"}
-CRITICAL_OPS = {"merge", "delete_code", "deploy"}
+CRITICAL_OPS = {"merge", "delete_code", "deploy", "sync_github"}
 LOW_RISK_OPS = {"auto_dispatch", "low_risk_run"}
 
 
@@ -2393,6 +2393,7 @@ class OfficeStore(AutomationMixin, RoundtableMixin):
             "merge": "合并分支 (git merge)",
             "delete_code": "删除代码 / 清理文件",
             "deploy": "发布部署 (deploy)",
+            "sync_github": "同步产出到 GitHub 私人仓库",
             "auto_dispatch": "低风险自动派发",
             "low_risk_run": "低风险自动执行",
         }
@@ -2416,6 +2417,8 @@ class OfficeStore(AutomationMixin, RoundtableMixin):
             "requested_by_name": requester["name"],
             "risk_level": risk_level,
             "status": "auto_approved" if (not is_critical and auto_low) else "pending",
+            "workspace_dir": (payload.get("workspace_dir") or "").strip(),
+            "commit_message": (payload.get("commit_message") or "").strip(),
             "created_at": _now_iso(),
             "timeout_seconds": timeout,
             "expires_at": expires_at,
@@ -2629,6 +2632,11 @@ class OfficeStore(AutomationMixin, RoundtableMixin):
 
     def _preview_critical_op(self, op_type: str, target: str, payload: dict[str, Any]) -> dict[str, Any]:
         ws = self._validate_safe_workspace(payload.get("workspace_dir") or ".")
+        if op_type == "sync_github":
+            st = self._git_run(ws, ["status", "-s"])
+            changed = (st.stdout or "").strip()
+            return {"executed": True, "real_executed": False, "workspace_dir": ws,
+                    "detail": f"干跑预览：将提交并推送至 `{target or 'origin'}`。\n当前改动：\n{changed[:300] or '工作区干净（仅推送当前提交）'}"}
         if op_type == "merge":
             detail = f"将在 `{ws}` 把 `{target}` 合并进当前分支（git merge --no-ff），执行前自动建备份分支。"
         elif op_type == "delete_code":
@@ -2675,6 +2683,40 @@ class OfficeStore(AutomationMixin, RoundtableMixin):
                     "detail": f"部署命令已执行：{' '.join(str(a) for a in args)}\n{out[:400]}",
                     "workspace_dir": ws, "backup_ref": backup_ref, "rollback_available": bool(backup_ref)}
 
+        if op_type == "sync_github":
+            inside = self._git_run(ws, ["rev-parse", "--is-inside-work-tree"])
+            if inside.returncode != 0 or (inside.stdout or "").strip() != "true":
+                return {"executed": False, "real_executed": False,
+                        "error": f"`{ws}` 不是 Git 仓库，请先在该目录 git init 并绑定私人仓库远程地址。", "workspace_dir": ws}
+            porcelain = (self._git_run(ws, ["status", "--porcelain"]).stdout or "").splitlines()
+            sensitive = (".env", ".pem", ".key", "office_state.json", "standing_credentials.json", "id_rsa")
+            blocked = [ln[3:].strip() for ln in porcelain if any(s in ln[3:].strip().lower() for s in sensitive)]
+            if blocked:
+                return {"executed": False, "real_executed": False,
+                        "error": f"安全拦截：检测到敏感文件 {', '.join(blocked[:3])}，拒绝自动提交推送。", "workspace_dir": ws}
+            backup_ref = self._make_git_backup(ws, "sync_github")
+            if porcelain:
+                add_res = self._git_run(ws, ["add", "-A"])
+                if add_res.returncode != 0:
+                    return {"executed": False, "real_executed": False, "backup_ref": backup_ref,
+                            "error": f"git add 失败：{(add_res.stderr or add_res.stdout or '').strip()[:300]}", "workspace_dir": ws}
+                msg = (payload.get("commit_message") or "").strip() or f"chore(ai-farm): sync deliverables {payload.get('task_id') or ''}".strip()
+                cmt_res = self._git_run(ws, ["commit", "-m", msg])
+                if cmt_res.returncode != 0:
+                    return {"executed": False, "real_executed": False, "backup_ref": backup_ref,
+                            "error": f"git commit 失败：{(cmt_res.stderr or cmt_res.stdout or '').strip()[:300]}", "workspace_dir": ws}
+            parts = [p for p in (target or "origin").split() if p]
+            push_args = ["push", *(parts if len(parts) >= 2 else [parts[0] if parts else "origin", "HEAD"])]
+            push_res = self._git_run(ws, push_args, timeout=60)
+            if push_res.returncode != 0:
+                return {"executed": False, "real_executed": False, "backup_ref": backup_ref,
+                        "rollback_available": bool(backup_ref),
+                        "error": f"git push 失败：{(push_res.stderr or push_res.stdout or '').strip()[:300]}", "workspace_dir": ws}
+            head_sha = (self._git_run(ws, ["rev-parse", "--short", "HEAD"]).stdout or "").strip()
+            return {"executed": True, "real_executed": True, "backup_ref": backup_ref,
+                    "rollback_available": bool(backup_ref), "workspace_dir": ws,
+                    "detail": f"已提交并推送至 `{target or 'origin'}`（最新提交 `{head_sha}`），Muse 现在可在 GitHub 拉取查看。"}
+
         if op_type not in ("merge", "delete_code"):
             return {"executed": False, "real_executed": False,
                     "error": f"不支持的受控操作类型：{op_type}", "workspace_dir": ws}
@@ -2689,6 +2731,11 @@ class OfficeStore(AutomationMixin, RoundtableMixin):
                     "error": "工作区有未提交改动。为避免丢失你的工作，受控执行器要求干净工作区；请先提交或清理后重试（不自动 stash）。",
                     "workspace_dir": ws}
 
+        if op_type == "sync_github":
+            st = self._git_run(ws, ["status", "-s"])
+            changed = (st.stdout or "").strip()
+            return {"executed": True, "real_executed": False, "workspace_dir": ws,
+                    "detail": f"干跑预览：将提交并推送至 `{target or 'origin'}`。\n当前改动：\n{changed[:300] or '工作区干净（仅推送当前提交）'}"}
         if op_type == "merge":
             verify = self._git_run(ws, ["rev-parse", "--verify", "--quiet", target + "^{commit}"])
             if verify.returncode != 0:
